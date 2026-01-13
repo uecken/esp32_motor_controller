@@ -841,7 +841,7 @@
         if (joystickActive && isConnected) {
           sendJoystick(joyState.x, joyState.y);
         }
-      }, 50);  // 20Hz for smoother control
+      }, 100);  // 10Hz (10fps) for stable control
     }
 
     function moveJoystick(e) {

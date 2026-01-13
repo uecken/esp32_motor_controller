@@ -133,6 +133,7 @@ int applyDeadzone(int value) {
 }
 
 // ジョイスティック制御
+// 座標系: 上=Y正(前進), 下=Y負(後退), 左=X負(左回転), 右=X正(右回転)
 void joystickControl(int x, int y) {
   x = applyDeadzone(x);
   y = applyDeadzone(y);
@@ -149,8 +150,12 @@ void joystickControl(int x, int y) {
   int scaledX = (x * speedPercent) / 100;
   int scaledY = (y * speedPercent) / 100;
   
-  int leftSpeed = constrain(scaledY - scaledX, -100, 100);
-  int rightSpeed = constrain(scaledY + scaledX, -100, 100);
+  // 旋回成分を50%に減らして前後移動を優先
+  // これにより、上に動かしたとき多少Xがずれても前進する
+  int turnComponent = scaledX / 2;
+  
+  int leftSpeed = constrain(scaledY - turnComponent, -100, 100);
+  int rightSpeed = constrain(scaledY + turnComponent, -100, 100);
   
   setMotors(leftSpeed, rightSpeed);
   
@@ -299,11 +304,18 @@ class MyCallbacks: public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *pCharacteristic) {
     std::string rxValue = pCharacteristic->getValue();
     
+    // 一度のBLE write呼び出しで受け取ったデータは一つのコマンドとして処理
+    // これにより、パケット分割による誤認識を防ぐ
+    String cmd = "";
     for (size_t i = 0; i < rxValue.length(); i++) {
       char c = rxValue[i];
       if (c != '\n' && c != '\r') {
-        receiveBleChar(c);
+        cmd += c;
       }
+    }
+    
+    if (cmd.length() > 0) {
+      processCommand(cmd);
     }
   }
 };
