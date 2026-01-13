@@ -14,6 +14,14 @@ BLECharacteristic *pTxCharacteristic;
 bool deviceConnected = false;
 bool oldDeviceConnected = false;
 
+// ==== BLE接続パラメータ（最適化） ====
+// 単位: 1.25ms, BLE仕様の最小値は6 (7.5ms)
+// 参照: docs/BLE_TIMING_ANALYSIS.md
+const uint16_t BLE_MIN_INTERVAL = 6;   // 7.5ms (6 * 1.25ms)
+const uint16_t BLE_MAX_INTERVAL = 12;  // 15ms (12 * 1.25ms)
+const uint16_t BLE_LATENCY = 0;        // スレーブレイテンシ（即応答）
+const uint16_t BLE_TIMEOUT = 100;      // 1000ms (100 * 10ms)
+
 // ==== GPIO設定 ====
 const int LEFT_MOTOR_PIN = 26;
 const int RIGHT_MOTOR_PIN = 0;
@@ -25,8 +33,6 @@ const int LEFT_CHANNEL = 0;
 const int RIGHT_CHANNEL = 1;
 
 // ==== パルス幅設定（FT-MSC-2CH制御カーブより） ====
-// 1000us=CCW(-100%), 1500us=Stop, 2000us=CW(+100%)
-// デッドバンド: 1480-1520us
 const int PULSE_MIN = 1000;
 const int PULSE_STOP = 1500;
 const int PULSE_MAX = 2000;
@@ -36,11 +42,16 @@ int speedPercent = 100;
 int currentLeftSpeed = 0;
 int currentRightSpeed = 0;
 
-// 速度(-100〜+100)をパルス幅に変換（線形）
+// ==== BLEバッファ ====
+String bleBuffer = "";
+unsigned long bleLastReceive = 0;
+const unsigned long BLE_CMD_TIMEOUT = 15;  // 15ms（フォールバック）
+
+// ==== ジョイスティック デッドゾーン ====
+const int JOYSTICK_DEADZONE = 5;
+
+// 速度(-100〜+100)をパルス幅に変換
 int speedToPulse(int speed) {
-  // speed: -100 to +100
-  // pulse: 1000 to 2000 (linear mapping)
-  // 0 -> 1500, +100 -> 2000, -100 -> 1000
   return PULSE_STOP + (speed * 5);
 }
 
@@ -49,13 +60,13 @@ uint32_t pulseToDuty(int pulseUs) {
   return (uint32_t)((pulseUs * 65535UL) / 20000UL);
 }
 
-// モーター速度設定（速度値で指定: -100〜+100）
+// モーター速度設定
 void setMotors(int leftSpeed, int rightSpeed) {
   currentLeftSpeed = constrain(leftSpeed, -100, 100);
   currentRightSpeed = constrain(rightSpeed, -100, 100);
   
   int leftPulse = speedToPulse(currentLeftSpeed);
-  int rightPulse = speedToPulse(-currentRightSpeed);  // 右モーターは逆向き
+  int rightPulse = speedToPulse(-currentRightSpeed);
   
   Serial.printf("Motors: L=%d(%dus) R=%d(%dus)\n", 
     currentLeftSpeed, leftPulse, currentRightSpeed, rightPulse);
@@ -88,56 +99,58 @@ void moveForward() {
   int spd = speedPercent;
   setMotors(spd, spd);
   updateDisplay("FORWARD");
-  char buf[32];
-  snprintf(buf, sizeof(buf), "FWD:%d\n", spd);
-  bleSend(buf);
 }
 
 void moveBackward() {
   int spd = speedPercent;
   setMotors(-spd, -spd);
   updateDisplay("BACKWARD");
-  char buf[32];
-  snprintf(buf, sizeof(buf), "BWD:%d\n", spd);
-  bleSend(buf);
 }
 
 void turnRight() {
   int spd = speedPercent;
   setMotors(-spd, spd);
   updateDisplay("RIGHT");
-  char buf[32];
-  snprintf(buf, sizeof(buf), "RIGHT:%d\n", spd);
-  bleSend(buf);
 }
 
 void turnLeft() {
   int spd = speedPercent;
   setMotors(spd, -spd);
   updateDisplay("LEFT");
-  char buf[32];
-  snprintf(buf, sizeof(buf), "LEFT:%d\n", spd);
-  bleSend(buf);
 }
 
 void stopMotors() {
   setMotors(0, 0);
   updateDisplay("STOP");
-  bleSend("STOP\n");
 }
 
-// ジョイスティック制御（x: -100〜100, y: -100〜100）
+// デッドゾーン適用
+int applyDeadzone(int value) {
+  if (abs(value) <= JOYSTICK_DEADZONE) {
+    return 0;
+  }
+  return value;
+}
+
+// ジョイスティック制御
 void joystickControl(int x, int y) {
-  // 速度レベルを適用
+  x = applyDeadzone(x);
+  y = applyDeadzone(y);
+  
+  if (x == 0 && y == 0) {
+    setMotors(0, 0);
+    M5.Lcd.fillScreen(BLACK);
+    M5.Lcd.setCursor(30, 20);
+    M5.Lcd.setTextSize(2);
+    M5.Lcd.println("STOP");
+    return;
+  }
+  
   int scaledX = (x * speedPercent) / 100;
   int scaledY = (y * speedPercent) / 100;
   
-  // ミキシング
-  int leftSpeed = scaledY - scaledX;
-  int rightSpeed = scaledY + scaledX;
-  
-  leftSpeed = constrain(leftSpeed, -100, 100);
-  rightSpeed = constrain(rightSpeed, -100, 100);
+  int leftSpeed = constrain(scaledY - scaledX, -100, 100);
+  int rightSpeed = constrain(scaledY + scaledX, -100, 100);
   
   setMotors(leftSpeed, rightSpeed);
   
@@ -155,9 +168,6 @@ void joystickControl(int x, int y) {
 void setSpeed(int percent) {
   speedPercent = constrain(percent, 0, 100);
   Serial.printf("Speed set to %d%%\n", speedPercent);
-  char buf[32];
-  snprintf(buf, sizeof(buf), "SPD:%d\n", speedPercent);
-  bleSend(buf);
   
   M5.Lcd.fillScreen(BLACK);
   M5.Lcd.setCursor(20, 20);
@@ -167,31 +177,26 @@ void setSpeed(int percent) {
 
 // コマンド処理
 void processCommand(const String& cmd) {
-  Serial.printf("CMD: [%s]\n", cmd.c_str());
-  
   if (cmd.length() == 0) return;
   
-  // J:x,y - ジョイスティック
+  Serial.printf("CMD: [%s]\n", cmd.c_str());
+  
   if (cmd.startsWith("J:")) {
     int commaPos = cmd.indexOf(',');
     if (commaPos > 2) {
       int x = cmd.substring(2, commaPos).toInt();
       int y = cmd.substring(commaPos + 1).toInt();
-      Serial.printf("Joy: x=%d, y=%d\n", x, y);
       joystickControl(x, y);
     }
     return;
   }
   
-  // V:speed - 速度設定
   if (cmd.startsWith("V:")) {
     int spd = cmd.substring(2).toInt();
-    Serial.printf("Speed: %d\n", spd);
     setSpeed(spd);
     return;
   }
   
-  // 単一文字コマンド
   char c = cmd.charAt(0);
   switch (c) {
     case 'F': case 'f': moveForward();  break;
@@ -206,11 +211,77 @@ void processCommand(const String& cmd) {
   }
 }
 
+// BLEバッファ処理
+void processBleBuffer() {
+  if (bleBuffer.length() == 0) return;
+  processCommand(bleBuffer);
+  bleBuffer = "";
+}
+
+// コマンド完了チェック
+bool isCommandComplete(const String& buf) {
+  if (buf.startsWith("J:")) {
+    int commaPos = buf.indexOf(',');
+    if (commaPos > 2) {
+      String afterComma = buf.substring(commaPos + 1);
+      if (afterComma.length() > 0) {
+        char last = afterComma.charAt(afterComma.length() - 1);
+        if ((last >= '0' && last <= '9') || last == '-') {
+          // 負の数の場合、数字が続くのを待つ
+          if (last == '-') return false;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  
+  if (buf.startsWith("V:")) {
+    String afterV = buf.substring(2);
+    if (afterV.length() > 0) {
+      char last = afterV.charAt(afterV.length() - 1);
+      if (last >= '0' && last <= '9') {
+        return true;
+      }
+    }
+    return false;
+  }
+  
+  return false;
+}
+
+// BLE文字受信処理
+void receiveBleChar(char c) {
+  bleLastReceive = millis();
+  
+  // 単一文字コマンド（即座に実行）
+  if (bleBuffer.length() == 0 && 
+      (c == 'F' || c == 'f' || c == 'B' || c == 'b' || 
+       c == 'R' || c == 'r' || c == 'L' || c == 'l' || 
+       c == 'S' || c == 's' || 
+       c == '1' || c == '2' || c == '3' || c == '4')) {
+    bleBuffer = String(c);
+    processBleBuffer();
+    return;
+  }
+  
+  bleBuffer += c;
+  
+  // コマンド完了チェック
+  if (isCommandComplete(bleBuffer)) {
+    processBleBuffer();
+  }
+}
+
 // ==== BLEコールバック ====
 class MyServerCallbacks: public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) {
     deviceConnected = true;
     Serial.println("BLE Connected");
+    // 注: 接続パラメータはセントラル（スマホ/PC）が決定
+    // 低遅延を実現するにはアプリ側の設定も重要
+    // 詳細: docs/BLE_TIMING_ANALYSIS.md
+    
     M5.Lcd.fillScreen(BLACK);
     M5.Lcd.setCursor(5, 10);
     M5.Lcd.setTextSize(2);
@@ -226,19 +297,23 @@ class MyServerCallbacks: public BLEServerCallbacks {
 
 class MyCallbacks: public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *pCharacteristic) {
-    String rxValue = pCharacteristic->getValue().c_str();
-    rxValue.trim();  // 改行除去
+    std::string rxValue = pCharacteristic->getValue();
     
-    Serial.printf("BLE RX: [%s] len=%d\n", rxValue.c_str(), rxValue.length());
-    
-    if (rxValue.length() > 0) {
-      processCommand(rxValue);
+    for (size_t i = 0; i < rxValue.length(); i++) {
+      char c = rxValue[i];
+      if (c != '\n' && c != '\r') {
+        receiveBleChar(c);
+      }
     }
   }
 };
 
 void setupBLE() {
   BLEDevice::init("ESP32-Robot");
+  
+  // MTUサイズを大きく設定（パケット効率向上）
+  BLEDevice::setMTU(64);
+  
   pServer = BLEDevice::createServer();
   pServer->setCallbacks(new MyServerCallbacks());
   
@@ -258,13 +333,20 @@ void setupBLE() {
   
   pService->start();
   
+  // アドバタイジング設定
   BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
   pAdvertising->setScanResponse(true);
-  pAdvertising->setMinPreferred(0x06);
+  
+  // 高速接続のためのアドバタイジング間隔設定
+  pAdvertising->setMinPreferred(BLE_MIN_INTERVAL);
+  pAdvertising->setMaxPreferred(BLE_MAX_INTERVAL);
+  
   BLEDevice::startAdvertising();
   
   Serial.println("BLE Ready: ESP32-Robot");
+  Serial.printf("Target interval: %.1f-%.1fms\n",
+    BLE_MIN_INTERVAL * 1.25, BLE_MAX_INTERVAL * 1.25);
 }
 
 // シリアルバッファ
@@ -302,7 +384,6 @@ void setup() {
 void loop() {
   M5.update();
   
-  // シリアル入力処理
   while (Serial.available() > 0) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') {
@@ -315,7 +396,11 @@ void loop() {
     }
   }
   
-  // ボタン処理
+  // BLEバッファタイムアウト（フォールバック）
+  if (bleBuffer.length() > 0 && (millis() - bleLastReceive) > BLE_CMD_TIMEOUT) {
+    processBleBuffer();
+  }
+  
   if (M5.BtnA.wasPressed()) {
     stopMotors();
   }
@@ -327,7 +412,6 @@ void loop() {
     else setSpeed(50);
   }
   
-  // BLE再接続
   if (!deviceConnected && oldDeviceConnected) {
     delay(500);
     pServer->startAdvertising();
@@ -337,5 +421,5 @@ void loop() {
     oldDeviceConnected = deviceConnected;
   }
   
-  delay(10);
+  delay(5);  // ループ間隔を短縮（10ms→5ms）
 }
