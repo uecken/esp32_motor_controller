@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>ESP32 Robot Controller</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-dark: #0a0e17;
+      --bg-panel: #111827;
+      --accent-cyan: #00d4ff;
+      --accent-green: #00ff9d;
+      --accent-red: #ff3366;
+      --accent-orange: #ff9f1c;
+      --accent-purple: #a855f7;
+      --text-primary: #e0e7ff;
+      --text-secondary: #6b7280;
+      --glow-cyan: 0 0 20px rgba(0, 212, 255, 0.5);
+      --glow-green: 0 0 20px rgba(0, 255, 157, 0.5);
+      --glow-red: 0 0 20px rgba(255, 51, 102, 0.5);
+      --glow-purple: 0 0 20px rgba(168, 85, 247, 0.5);
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Orbitron', sans-serif;
+      background: var(--bg-dark);
+      background-image: 
+        radial-gradient(ellipse at top, rgba(0, 212, 255, 0.1) 0%, transparent 50%),
+        linear-gradient(180deg, var(--bg-dark) 0%, #0f1729 100%);
+      min-height: 100vh;
+      color: var(--text-primary);
+      overflow-x: hidden;
+    }
+
+    .container {
+      max-width: 500px;
+      margin: 0 auto;
+      padding: 16px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Header */
+    .header {
+      text-align: center;
+      padding: 8px 0;
+    }
+
+    .header h1 {
+      font-size: 1.4rem;
+      font-weight: 900;
+      letter-spacing: 4px;
+      background: linear-gradient(135deg, var(--accent-cyan), var(--accent-green));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    /* Panels */
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid rgba(0, 212, 255, 0.2);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .panel-title {
+      font-size: 0.65rem;
+      color: var(--text-secondary);
+      letter-spacing: 2px;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+    }
+
+    /* Connection */
+    .connection-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent-red);
+      box-shadow: var(--glow-red);
+      transition: all 0.3s ease;
+      flex-shrink: 0;
+    }
+
+    .status-dot.connected {
+      background: var(--accent-green);
+      box-shadow: var(--glow-green);
+    }
+
+    .status-text {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      flex: 1;
+    }
+
+    .connect-btn {
+      padding: 10px 20px;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 2px;
+      border: 2px solid var(--accent-cyan);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--accent-cyan);
+      cursor: pointer;
+      transition: all 0.3s ease;
+    }
+
+    .connect-btn:hover {
+      background: rgba(0, 212, 255, 0.1);
+      box-shadow: var(--glow-cyan);
+    }
+
+    .connect-btn.connected {
+      border-color: var(--accent-red);
+      color: var(--accent-red);
+    }
+
+    /* Speed Slider */
+    .speed-control {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .speed-value {
+      font-size: 1.5rem;
+      font-weight: 900;
+      color: var(--accent-purple);
+      text-shadow: var(--glow-purple);
+      min-width: 80px;
+      text-align: center;
+    }
+
+    .slider-container {
+      flex: 1;
+      position: relative;
+    }
+
+    .speed-slider {
+      width: 100%;
+      height: 8px;
+      -webkit-appearance: none;
+      appearance: none;
+      background: linear-gradient(90deg, var(--accent-green), var(--accent-orange), var(--accent-red));
+      border-radius: 4px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .speed-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--text-primary);
+      border: 3px solid var(--accent-purple);
+      cursor: pointer;
+      box-shadow: var(--glow-purple);
+    }
+
+    .speed-presets {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .preset-btn {
+      flex: 1;
+      padding: 8px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      border: 1px solid rgba(168, 85, 247, 0.3);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .preset-btn:hover, .preset-btn.active {
+      border-color: var(--accent-purple);
+      color: var(--accent-purple);
+      background: rgba(168, 85, 247, 0.1);
+    }
+
+    /* Mode Tabs */
+    .mode-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .mode-tab {
+      flex: 1;
+      padding: 10px;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 1px;
+      border: 2px solid rgba(0, 212, 255, 0.3);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .mode-tab.active {
+      border-color: var(--accent-cyan);
+      color: var(--accent-cyan);
+      background: rgba(0, 212, 255, 0.1);
+    }
+
+    /* Control Modes */
+    .control-mode {
+      display: none;
+    }
+
+    .control-mode.active {
+      display: block;
+    }
+
+    /* D-Pad */
+    .dpad-container {
+      display: flex;
+      justify-content: center;
+      padding: 20px 0;
+    }
+
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 70px);
+      grid-template-rows: repeat(3, 70px);
+      gap: 6px;
+    }
+
+    .dpad-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid rgba(0, 212, 255, 0.3);
+      border-radius: 10px;
+      background: var(--bg-panel);
+      color: var(--text-primary);
+      font-size: 1.8rem;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+
+    .dpad-btn:active, .dpad-btn.active {
+      background: rgba(0, 212, 255, 0.2);
+      border-color: var(--accent-cyan);
+      box-shadow: var(--glow-cyan);
+      transform: scale(0.95);
+    }
+
+    .dpad-btn.up { grid-column: 2; grid-row: 1; }
+    .dpad-btn.left { grid-column: 1; grid-row: 2; }
+    .dpad-btn.stop { 
+      grid-column: 2; 
+      grid-row: 2;
+      background: rgba(255, 51, 102, 0.1);
+      border-color: rgba(255, 51, 102, 0.3);
+      font-size: 0.9rem;
+      font-weight: 700;
+    }
+    .dpad-btn.stop:active, .dpad-btn.stop.active {
+      background: rgba(255, 51, 102, 0.3);
+      border-color: var(--accent-red);
+      box-shadow: var(--glow-red);
+    }
+    .dpad-btn.right { grid-column: 3; grid-row: 2; }
+    .dpad-btn.down { grid-column: 2; grid-row: 3; }
+
+    .dpad-btn.empty {
+      border: none;
+      background: transparent;
+      cursor: default;
+    }
+
+    /* Joystick */
+    .joystick-container {
+      display: flex;
+      justify-content: center;
+      padding: 20px 0;
+    }
+
+    .joystick-area {
+      width: 220px;
+      height: 220px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(0, 212, 255, 0.05) 0%, rgba(0, 212, 255, 0.15) 100%);
+      border: 2px solid rgba(0, 212, 255, 0.3);
+      position: relative;
+      touch-action: none;
+    }
+
+    .joystick-knob {
+      width: 70px;
+      height: 70px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, var(--accent-cyan), #0088aa);
+      border: 3px solid var(--text-primary);
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      box-shadow: var(--glow-cyan), inset 0 -5px 15px rgba(0,0,0,0.3);
+      cursor: grab;
+      transition: box-shadow 0.2s ease;
+    }
+
+    .joystick-knob:active, .joystick-knob.active {
+      cursor: grabbing;
+      box-shadow: var(--glow-cyan), var(--glow-cyan), inset 0 -5px 15px rgba(0,0,0,0.3);
+    }
+
+    .joystick-crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .joystick-crosshair::before,
+    .joystick-crosshair::after {
+      content: '';
+      position: absolute;
+      background: rgba(0, 212, 255, 0.2);
+    }
+
+    .joystick-crosshair::before {
+      width: 2px;
+      height: 100%;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    .joystick-crosshair::after {
+      width: 100%;
+      height: 2px;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+
+    .joystick-values {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      margin-top: 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+    }
+
+    .joystick-values span {
+      color: var(--accent-cyan);
+    }
+
+    /* Motor Display */
+    .motor-display {
+      display: flex;
+      justify-content: space-around;
+      margin-top: 16px;
+      padding: 12px;
+      background: rgba(0, 0, 0, 0.3);
+      border-radius: 8px;
+    }
+
+    .motor-indicator {
+      text-align: center;
+    }
+
+    .motor-label {
+      font-size: 0.65rem;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+
+    .motor-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+
+    .motor-value.positive { color: var(--accent-green); }
+    .motor-value.negative { color: var(--accent-red); }
+    .motor-value.zero { color: var(--text-secondary); }
+
+    /* Log */
+    .log-panel {
+      max-height: 100px;
+      overflow-y: auto;
+    }
+
+    .log-content {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      color: var(--accent-green);
+      line-height: 1.5;
+    }
+
+    .log-entry { padding: 2px 0; }
+    .log-entry.sent { color: var(--accent-cyan); }
+    .log-entry.received { color: var(--accent-green); }
+    .log-entry.error { color: var(--accent-red); }
+
+    /* Disabled state */
+    .controls.disabled {
+      opacity: 0.3;
+      pointer-events: none;
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: var(--bg-dark); }
+    ::-webkit-scrollbar-thumb { background: var(--accent-cyan); border-radius: 2px; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    .connecting .status-dot {
+      animation: pulse 1s infinite;
+      background: var(--accent-orange);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>ROBOT CTRL</h1>
+    </header>
+
+    <!-- Connection -->
+    <div class="panel" id="connectionPanel">
+      <div class="connection-row">
+        <div class="status-dot" id="statusDot"></div>
+        <span class="status-text" id="statusText">DISCONNECTED</span>
+        <button class="connect-btn" id="connectBtn" onclick="toggleConnection()">CONNECT</button>
+      </div>
+    </div>
+
+    <!-- Speed Control -->
+    <div class="panel">
+      <div class="panel-title">SPEED CONTROL</div>
+      <div class="speed-control">
+        <div class="speed-value" id="speedValue">100%</div>
+        <div class="slider-container">
+          <input type="range" class="speed-slider" id="speedSlider" min="0" max="100" value="100">
+        </div>
+      </div>
+      <div class="speed-presets">
+        <button class="preset-btn" onclick="setSpeedPreset(25)">25%</button>
+        <button class="preset-btn" onclick="setSpeedPreset(50)">50%</button>
+        <button class="preset-btn" onclick="setSpeedPreset(75)">75%</button>
+        <button class="preset-btn active" onclick="setSpeedPreset(100)">100%</button>
+      </div>
+    </div>
+
+    <!-- Control Panel -->
+    <div class="panel controls disabled" id="controlPanel">
+      <div class="mode-tabs">
+        <button class="mode-tab active" onclick="switchMode('dpad')">D-PAD</button>
+        <button class="mode-tab" onclick="switchMode('joystick')">JOYSTICK</button>
+      </div>
+
+      <!-- D-Pad Mode -->
+      <div class="control-mode active" id="dpadMode">
+        <div class="dpad-container">
+          <div class="dpad">
+            <div class="dpad-btn empty"></div>
+            <button class="dpad-btn up" data-cmd="F">▲</button>
+            <div class="dpad-btn empty"></div>
+            <button class="dpad-btn left" data-cmd="L">◀</button>
+            <button class="dpad-btn stop" data-cmd="S">STOP</button>
+            <button class="dpad-btn right" data-cmd="R">▶</button>
+            <div class="dpad-btn empty"></div>
+            <button class="dpad-btn down" data-cmd="B">▼</button>
+            <div class="dpad-btn empty"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Joystick Mode -->
+      <div class="control-mode" id="joystickMode">
+        <div class="joystick-container">
+          <div class="joystick-area" id="joystickArea">
+            <div class="joystick-crosshair"></div>
+            <div class="joystick-knob" id="joystickKnob"></div>
+          </div>
+        </div>
+        <div class="joystick-values">
+          <div>X: <span id="joyX">0</span></div>
+          <div>Y: <span id="joyY">0</span></div>
+        </div>
+      </div>
+
+      <!-- Motor Display -->
+      <div class="motor-display">
+        <div class="motor-indicator">
+          <div class="motor-label">LEFT MOTOR</div>
+          <div class="motor-value zero" id="leftMotor">0</div>
+        </div>
+        <div class="motor-indicator">
+          <div class="motor-label">RIGHT MOTOR</div>
+          <div class="motor-value zero" id="rightMotor">0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Log -->
+    <div class="panel log-panel">
+      <div class="panel-title">LOG</div>
+      <div class="log-content" id="logContent">
+        <div class="log-entry">Ready to connect...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // BLE UUIDs
+    const SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    const CHARACTERISTIC_UUID_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+    const CHARACTERISTIC_UUID_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+
+    let device = null;
+    let rxCharacteristic = null;
+    let txCharacteristic = null;
+    let isConnected = false;
+    let currentSpeed = 100;
+    let joystickActive = false;
+    let sendInterval = null;
+
+    // DOM Elements
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const connectBtn = document.getElementById('connectBtn');
+    const connectionPanel = document.getElementById('connectionPanel');
+    const controlPanel = document.getElementById('controlPanel');
+    const logContent = document.getElementById('logContent');
+    const speedSlider = document.getElementById('speedSlider');
+    const speedValue = document.getElementById('speedValue');
+    const leftMotor = document.getElementById('leftMotor');
+    const rightMotor = document.getElementById('rightMotor');
+    const joyX = document.getElementById('joyX');
+    const joyY = document.getElementById('joyY');
+    const joystickArea = document.getElementById('joystickArea');
+    const joystickKnob = document.getElementById('joystickKnob');
+
+    // Joystick state
+    let joyState = { x: 0, y: 0 };
+
+    // Log
+    function addLog(message, type = 'info') {
+      const entry = document.createElement('div');
+      entry.className = `log-entry ${type}`;
+      const time = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      entry.textContent = `[${time}] ${message}`;
+      logContent.appendChild(entry);
+      logContent.scrollTop = logContent.scrollHeight;
+      while (logContent.children.length > 15) {
+        logContent.removeChild(logContent.firstChild);
+      }
+    }
+
+    // Update UI
+    function updateUI(connected) {
+      isConnected = connected;
+      if (connected) {
+        statusDot.classList.add('connected');
+        statusText.textContent = 'CONNECTED';
+        connectBtn.textContent = 'DISCONNECT';
+        connectBtn.classList.add('connected');
+        controlPanel.classList.remove('disabled');
+        connectionPanel.classList.remove('connecting');
+      } else {
+        statusDot.classList.remove('connected');
+        statusText.textContent = 'DISCONNECTED';
+        connectBtn.textContent = 'CONNECT';
+        connectBtn.classList.remove('connected');
+        controlPanel.classList.add('disabled');
+        connectionPanel.classList.remove('connecting');
+        updateMotorDisplay(0, 0);
+      }
+    }
+
+    // Update motor display
+    function updateMotorDisplay(left, right) {
+      leftMotor.textContent = left;
+      rightMotor.textContent = right;
+      
+      leftMotor.className = 'motor-value ' + (left > 0 ? 'positive' : left < 0 ? 'negative' : 'zero');
+      rightMotor.className = 'motor-value ' + (right > 0 ? 'positive' : right < 0 ? 'negative' : 'zero');
+    }
+
+    // Connect
+    async function connect() {
+      try {
+        connectionPanel.classList.add('connecting');
+        statusText.textContent = 'SCANNING...';
+        addLog('Scanning...', 'info');
+
+        device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: 'ESP32-Robot' }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        addLog(`Found: ${device.name}`, 'received');
+        device.addEventListener('gattserverdisconnected', onDisconnected);
+
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        
+        rxCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID_RX);
+        txCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID_TX);
+        
+        await txCharacteristic.startNotifications();
+        txCharacteristic.addEventListener('characteristicvaluechanged', onReceive);
+        
+        addLog('Connected!', 'received');
+        updateUI(true);
+
+        // Send current speed
+        sendSpeed(currentSpeed);
+
+      } catch (error) {
+        addLog(`Error: ${error.message}`, 'error');
+        updateUI(false);
+      }
+    }
+
+    async function disconnect() {
+      if (device && device.gatt.connected) {
+        device.gatt.disconnect();
+      }
+      updateUI(false);
+      addLog('Disconnected', 'info');
+    }
+
+    function onDisconnected() {
+      addLog('Device disconnected', 'error');
+      updateUI(false);
+    }
+
+    function onReceive(event) {
+      const decoder = new TextDecoder();
+      const value = decoder.decode(event.target.value).trim();
+      if (value) {
+        addLog(`RX: ${value}`, 'received');
+      }
+    }
+
+    // Send command
+    async function sendCommand(cmd) {
+      if (!isConnected || !rxCharacteristic) {
+        console.log('Not connected, skipping:', cmd);
+        return;
+      }
+      try {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(cmd);
+        console.log('Sending:', cmd, 'bytes:', data.length);
+        await rxCharacteristic.writeValue(data);
+        addLog(`TX: ${cmd}`, 'sent');
+      } catch (error) {
+        console.error('Send error:', error);
+        addLog(`Error: ${error.message}`, 'error');
+      }
+    }
+
+    // Send speed (without newline for reliability)
+    function sendSpeed(speed) {
+      sendCommand(`V:${speed}`);
+    }
+
+    // Send joystick (without newline for reliability)
+    function sendJoystick(x, y) {
+      sendCommand(`J:${x},${y}`);
+      
+      // Calculate motor values for display (apply speed)
+      const scaledX = Math.round((x * currentSpeed) / 100);
+      const scaledY = Math.round((y * currentSpeed) / 100);
+      const left = scaledY - scaledX;
+      const right = scaledY + scaledX;
+      updateMotorDisplay(
+        Math.max(-100, Math.min(100, left)),
+        Math.max(-100, Math.min(100, right))
+      );
+    }
+
+    function toggleConnection() {
+      if (isConnected) disconnect();
+      else connect();
+    }
+
+    // Speed slider
+    speedSlider.addEventListener('input', (e) => {
+      currentSpeed = parseInt(e.target.value);
+      speedValue.textContent = currentSpeed + '%';
+      updatePresetButtons();
+    });
+
+    speedSlider.addEventListener('change', () => {
+      if (isConnected) sendSpeed(currentSpeed);
+    });
+
+    function setSpeedPreset(speed) {
+      currentSpeed = speed;
+      speedSlider.value = speed;
+      speedValue.textContent = speed + '%';
+      updatePresetButtons();
+      if (isConnected) sendSpeed(currentSpeed);
+    }
+
+    function updatePresetButtons() {
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.classList.remove('active');
+        if (parseInt(btn.textContent) === currentSpeed) {
+          btn.classList.add('active');
+        }
+      });
+    }
+
+    // Mode switching
+    function switchMode(mode) {
+      document.querySelectorAll('.mode-tab').forEach(tab => tab.classList.remove('active'));
+      document.querySelectorAll('.control-mode').forEach(m => m.classList.remove('active'));
+      
+      document.querySelector(`.mode-tab:nth-child(${mode === 'dpad' ? 1 : 2})`).classList.add('active');
+      document.getElementById(mode + 'Mode').classList.add('active');
+      
+      // Stop when switching modes
+      if (isConnected) sendCommand('S');
+      resetJoystick();
+    }
+
+    // D-Pad buttons
+    document.querySelectorAll('.dpad-btn[data-cmd]').forEach(btn => {
+      const cmd = btn.dataset.cmd;
+
+      const activate = (e) => {
+        e.preventDefault();
+        btn.classList.add('active');
+        sendCommand(cmd);
+      };
+
+      const deactivate = () => {
+        btn.classList.remove('active');
+      };
+
+      btn.addEventListener('mousedown', activate);
+      btn.addEventListener('mouseup', deactivate);
+      btn.addEventListener('mouseleave', deactivate);
+      btn.addEventListener('touchstart', activate);
+      btn.addEventListener('touchend', deactivate);
+      btn.addEventListener('touchcancel', deactivate);
+    });
+
+    // Joystick
+    function resetJoystick() {
+      joyState = { x: 0, y: 0 };
+      joystickKnob.style.left = '50%';
+      joystickKnob.style.top = '50%';
+      joyX.textContent = '0';
+      joyY.textContent = '0';
+      updateMotorDisplay(0, 0);
+    }
+
+    function updateJoystick(clientX, clientY) {
+      const rect = joystickArea.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const maxRadius = rect.width / 2 - 35;
+
+      let dx = clientX - centerX;
+      let dy = centerY - clientY;  // Inverted for Y-up
+
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      if (distance > maxRadius) {
+        dx = (dx / distance) * maxRadius;
+        dy = (dy / distance) * maxRadius;
+      }
+
+      // Normalize to -100 to 100
+      joyState.x = Math.round((dx / maxRadius) * 100);
+      joyState.y = Math.round((dy / maxRadius) * 100);
+
+      // Update knob position
+      joystickKnob.style.left = `calc(50% + ${dx}px)`;
+      joystickKnob.style.top = `calc(50% - ${dy}px)`;
+
+      // Update display
+      joyX.textContent = joyState.x;
+      joyY.textContent = joyState.y;
+    }
+
+    function startJoystick(e) {
+      e.preventDefault();
+      joystickActive = true;
+      joystickKnob.classList.add('active');
+      
+      const touch = e.touches ? e.touches[0] : e;
+      updateJoystick(touch.clientX, touch.clientY);
+      
+      // Send immediately on touch
+      if (isConnected) {
+        sendJoystick(joyState.x, joyState.y);
+      }
+      
+      // Start sending joystick values periodically
+      if (sendInterval) clearInterval(sendInterval);
+      sendInterval = setInterval(() => {
+        if (joystickActive && isConnected) {
+          sendJoystick(joyState.x, joyState.y);
+        }
+      }, 50);  // 20Hz for smoother control
+    }
+
+    function moveJoystick(e) {
+      if (!joystickActive) return;
+      e.preventDefault();
+      
+      const touch = e.touches ? e.touches[0] : e;
+      updateJoystick(touch.clientX, touch.clientY);
+    }
+
+    function endJoystick() {
+      if (!joystickActive) return;
+      joystickActive = false;
+      joystickKnob.classList.remove('active');
+      
+      // Stop sending
+      if (sendInterval) {
+        clearInterval(sendInterval);
+        sendInterval = null;
+      }
+      
+      // Return to center and stop
+      resetJoystick();
+      if (isConnected) {
+        sendJoystick(0, 0);
+      }
+    }
+
+    joystickArea.addEventListener('mousedown', startJoystick);
+    joystickArea.addEventListener('touchstart', startJoystick);
+    document.addEventListener('mousemove', moveJoystick);
+    document.addEventListener('touchmove', moveJoystick, { passive: false });
+    document.addEventListener('mouseup', endJoystick);
+    document.addEventListener('touchend', endJoystick);
+    document.addEventListener('touchcancel', endJoystick);
+
+    // Keyboard controls
+    document.addEventListener('keydown', (e) => {
+      if (!isConnected) return;
+      
+      const keyMap = {
+        'ArrowUp': 'F', 'ArrowDown': 'B', 'ArrowLeft': 'L', 'ArrowRight': 'R',
+        ' ': 'S', 'w': 'F', 's': 'B', 'a': 'L', 'd': 'R',
+        '1': () => setSpeedPreset(25),
+        '2': () => setSpeedPreset(50),
+        '3': () => setSpeedPreset(75),
+        '4': () => setSpeedPreset(100)
+      };
+
+      const action = keyMap[e.key];
+      if (action) {
+        e.preventDefault();
+        if (typeof action === 'function') {
+          action();
+        } else {
+          sendCommand(action);
+          const btnMap = { 'F': '.up', 'B': '.down', 'L': '.left', 'R': '.right', 'S': '.stop' };
+          const btn = document.querySelector(`.dpad-btn${btnMap[action]}`);
+          if (btn) {
+            btn.classList.add('active');
+            setTimeout(() => btn.classList.remove('active'), 100);
+          }
+        }
+      }
+    });
+
+    // Check Web Bluetooth support
+    if (!navigator.bluetooth) {
+      addLog('Web Bluetooth not supported!', 'error');
+      connectBtn.disabled = true;
+      connectBtn.textContent = 'NOT SUPPORTED';
+    }
+  </script>
+</body>
+</html>
